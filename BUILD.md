@@ -332,6 +332,34 @@ build/python-install/bin/PythonSlicer -c "import cv2, numpy; print(cv2.__version
 On Windows, run the equivalent command with
 `C:\b\AksaratorApp\python-install\bin\PythonSlicer.exe`.
 
+## DICOM receiver on port 104 (DCMTK)
+
+DCMTK's `storescp` refuses any port below 1024 unless it runs as root (a
+`geteuid()` check in the tool itself), so `net.ipv4.ip_unprivileged_port_start`
+or `setcap` alone do not let the DICOM receiver listen on port 104.
+`AksaratorApp_DCMTK_ALLOW_PRIVILEGED_PORTS=ON` (the default) builds DCMTK with
+`DISABLE_PORT_PERMISSION_CHECK`, through DCMTK's `CMAKE_PROJECT_DCMTK_INCLUDE`
+hook (`SuperBuild/DCMTKDisablePortPermissionCheck.cmake`); the operating system
+then decides. On Linux the machine must still allow the port, persistently:
+
+```bash
+echo 'net.ipv4.ip_unprivileged_port_start=104' | sudo tee /etc/sysctl.d/60-aksarator-dicom.conf
+sudo sysctl --system
+```
+
+Windows has no such check. After changing the option, reconfigure the existing build tree and rebuild DCMTK. For
+example, to restore DCMTK's root-only check on Linux:
+
+```bash
+cmake -S . -B build -DAksaratorApp_DCMTK_ALLOW_PRIVILEGED_PORTS=OFF
+./build.py build --target DCMTK
+```
+
+Developers running stock Slicer (whose DCMTK keeps the check) can instead
+redirect port 104 to the receiver's 11112 with the extension's
+`tools/dicom_port_redirect.sh`. Do not use both on one machine: with the
+redirect installed, connections to 104 go to 11112, not to a receiver on 104.
+
 ## Verify compiled Python modules
 
 When `AksaratorApp_ENABLE_COMPILED_FIDUCIAL_DETECTOR` is `ON` (the default), the build compiles both `aigcamera` and
