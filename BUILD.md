@@ -20,7 +20,13 @@ All platforms require:
 - CMake
 - A C++ compiler toolchain
 - Qt 5.15.2
-- A host Python interpreter capable of running `build.py`; it does not need to match Slicer's embedded Python 3.12
+- [uv](https://docs.astral.sh/uv/), the preferred way to run `build.py` and to install Python command-line tools
+
+This guide runs the build helper as `uv run build.py`, which works the same way in Bash and PowerShell. `build.py` uses
+only the Python standard library, so uv runs it with an existing Python installation or downloads a managed one when
+none is available. You do not need to install Python yourself, create a virtual environment, or match Slicer's embedded
+Python 3.12. If uv is unavailable, any Python 3 interpreter can run the helper directly, for example
+`python3 build.py ...`, but uv is the supported default.
 
 A complete Slicer SuperBuild can take several hours and consume tens of gigabytes.
 
@@ -36,13 +42,36 @@ Install:
 - Visual Studio Build Tools 2022 with the **Desktop development with C++** workload; the full Visual Studio IDE is
   not required
 - Git for Windows
-- uv, used to install `aqtinstall` as an isolated command-line tool
+- uv, used to run `build.py` and to install `aqtinstall` as an isolated command-line tool:
+  `winget install --exact --id astral-sh.uv`
 - Qt 5.15.2 `msvc2019_64`; install it with `aqtinstall` as described below
 - Npcap, required by AimPosition to provide `wpcap.dll`
 - NSIS, only when producing a Windows installer
 
-Use a short build path, such as `C:\b\AksaratorApp`, to reduce Windows path-length risk. The `build.py` helper also
-redirects deeply nested MSBuild autogen intermediates to short paths.
+#### Use a short build directory outside the repository
+
+On Windows, build in `C:\b\AksaratorApp` rather than in the default `build` directory inside the repository. All
+Windows examples in this guide use that path.
+
+The Slicer SuperBuild creates deeply nested paths: external projects, Qt autogen output, Python `site-packages`, and
+Nuitka build folders. Most Windows build tools fail on paths longer than 260 characters. A repository cloned under a
+user profile, such as `C:\Users\<user>\src\aig\AksaratorApp\build`, adds about 30 characters to every one of those
+paths, and the failure can appear hours into the build. `build.py` also moves MSBuild `_autogen` intermediates to
+`<build-dir>\msbuild-int`, but that covers only those projects. It does not replace a short build directory.
+
+Because this is not the default location, pass `--build-dir C:\b\AksaratorApp` before the command on every `build.py`
+`configure`, `build`, and `ext-build` invocation. Without it, `build.py` uses `build` inside the repository.
+
+Enabling Windows long path support is optional and does not remove the need for a short build directory. The setting
+applies only to programs that declare long path support. The MSVC compiler and linker, the Qt 5.15 code generators, and
+some third-party build steps do not reliably support long paths. To enable it anyway as a safety net, run this in an
+elevated PowerShell session and then open a new shell:
+
+```powershell
+New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" `
+  -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force
+git config --global core.longpaths true
+```
 
 #### Install MSVC Build Tools
 
@@ -162,7 +191,7 @@ The application expects the separate intraoperative planner repository at `Exten
 or prepare it before the first configure:
 
 ```bash
-./build.py ext-clone
+uv run build.py ext-clone
 ```
 
 The helper uses this SSH URL:
@@ -174,26 +203,21 @@ git@github.com:dianbot0704/intraop-plan-extension.git
 Configure a GitHub SSH key with access to that repository. To use a specific branch:
 
 ```bash
-./build.py ext-clone --branch <branch-name>
+uv run build.py ext-clone --branch <branch-name>
 ```
 
-In PowerShell, invoke the same commands through an available host Python:
-
-```powershell
-python.exe .\build.py ext-clone
-python.exe .\build.py ext-clone --branch <branch-name>
-```
+Run these commands from the repository root; they work unchanged in PowerShell.
 
 ## Build on Linux
 
 Configure and build a Release tree:
 
 ```bash
-./build.py configure \
+uv run build.py configure \
   --cmake-prefix-path /path/to/Qt5 \
   --build-type Release
 
-./build.py build --parallel <jobs>
+uv run build.py build --parallel <jobs>
 ```
 
 Run the application through its launcher:
@@ -232,15 +256,8 @@ Confirm that the required tools are available:
 git --version
 cmake --version
 cl
+uv --version
 ```
-
-Select a host Python executable:
-
-```powershell
-$HostPython = (Get-Command python.exe).Source
-```
-
-If Python is not on `PATH`, set `$HostPython` to its absolute path.
 
 ### Prepare the AimPosition runtime
 
@@ -256,7 +273,7 @@ Install Npcap before using the hardware backend. The loader searches the standar
 The validated Qt kit does not include Qt WebEngine, so this command disables optional WebEngine support:
 
 ```powershell
-& $HostPython .\build.py --build-dir C:\b\AksaratorApp configure `
+uv run build.py --build-dir C:\b\AksaratorApp configure `
   --cmake-prefix-path "C:\Qt\5.15.2\msvc2019_64" `
   --aimposition-archive ".\Win_Py3_2026+FileTambahan.zip" `
   --no-system-openssl `
@@ -275,10 +292,16 @@ prompt carefully; add `--yes` only when unattended deletion is safe.
 Visual Studio is a multi-configuration generator, so select the configuration explicitly:
 
 ```powershell
-& $HostPython .\build.py --build-dir C:\b\AksaratorApp build `
+uv run build.py --build-dir C:\b\AksaratorApp build `
   --config Release `
   --parallel 8
 ```
+
+MSBuild builds projects in parallel but compiles the files of each project one at a time. Because VTK has hundreds of
+projects, the SuperBuild also compiles each VTK project's files in parallel with MSVC `/MP`
+(`AksaratorApp_VTK_MSVC_MP`, `ON` by default). While VTK builds, `--parallel` projects can each run up to one compiler
+per logical CPU, so lower `--parallel` if the machine runs short of memory or slows down from swapping. To turn off
+`/MP` for VTK, reconfigure with `-DAksaratorApp_VTK_MSVC_MP=OFF` and rebuild.
 
 Reduce the job count if the machine runs short of memory. Use `build.py` rather than invoking the outer
 `cmake --build` command directly because the helper supplies the MSBuild path-length workaround to nested builds.
@@ -293,34 +316,38 @@ Use the launcher rather than the `-real` executable because it configures the re
 
 ## Rebuild individual components
 
+The commands in this section use the default `build` directory. On Windows, pass the build directory before the command
+and add `--config Release`. For example:
+
+```powershell
+uv run build.py --build-dir C:\b\AksaratorApp build --config Release --target python-aigcamera
+uv run build.py --build-dir C:\b\AksaratorApp ext-build --config Release
+```
+
 Rebuild only the embedded `aigcamera` package:
 
 ```bash
-./build.py build --target python-aigcamera
+uv run build.py build --target python-aigcamera
 ```
-
-For Visual Studio, add `--config Release`.
 
 Rebuild only the compiled intraoperative planner runtime:
 
 ```bash
-./build.py ext-build
+uv run build.py ext-build
 ```
-
-Again, add `--config Release` for Visual Studio.
 
 If `Python/aigcamera/pyproject.toml` dependencies change, rebuild the dependency targets as needed:
 
 ```bash
-./build.py build --target python-hatchling
-./build.py build --target python-pillow
+uv run build.py build --target python-hatchling
+uv run build.py build --target python-pillow
 ```
 
 The SuperBuild installs `opencv-python-headless` through the `python-opencv` target. Its default version is
 `4.11.0.86`, selected to remain compatible with the default NumPy 1.26 pin. Rebuild it with:
 
 ```bash
-./build.py build --target python-opencv
+uv run build.py build --target python-opencv
 ```
 
 Verify the installed OpenCV and NumPy versions on Linux:
@@ -352,7 +379,7 @@ example, to restore DCMTK's root-only check on Linux:
 
 ```bash
 cmake -S . -B build -DAksaratorApp_DCMTK_ALLOW_PRIVILEGED_PORTS=OFF
-./build.py build --target DCMTK
+uv run build.py build --target DCMTK
 ```
 
 Developers running stock Slicer (whose DCMTK keeps the check) can instead
@@ -433,7 +460,7 @@ Add the appropriate configuration option when using a multi-config generator.
 Install NSIS and build the package target from the inner Slicer build directory:
 
 ```powershell
-& $HostPython .\build.py --build-dir C:\b\AksaratorApp\Slicer-build build `
+uv run build.py --build-dir C:\b\AksaratorApp\Slicer-build build `
   --config Release `
   --target PACKAGE
 ```
@@ -469,10 +496,12 @@ Resume the build through `build.py`, which gives CMake-generated `_autogen` proj
 directories:
 
 ```powershell
-& $HostPython .\build.py --build-dir C:\b\AksaratorApp build --config Release --parallel 8
+uv run build.py --build-dir C:\b\AksaratorApp build --config Release --parallel 8
 ```
 
-Do not delete the completed SuperBuild solely for this error.
+Do not delete the completed SuperBuild solely for this error. If it persists, confirm that the build directory is
+`C:\b\AksaratorApp` or a similarly short path. Enabling Windows long path support alone does not reliably fix it; see
+[Use a short build directory outside the repository](#use-a-short-build-directory-outside-the-repository).
 
 ### Nuitka asks to download MinGW
 
