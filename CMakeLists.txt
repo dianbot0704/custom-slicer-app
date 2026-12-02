@@ -97,6 +97,24 @@ if(AksaratorApp_DCMTK_ALLOW_PRIVILEGED_PORTS)
 endif()
 mark_as_superbuild(VARS CMAKE_PROJECT_DCMTK_INCLUDE:FILEPATH PROJECTS DCMTK)
 
+# With the Visual Studio generator, MSBuild builds projects in parallel but compiles
+# the files of each project one at a time unless /MP is set. VTK has hundreds of
+# projects, so enable /MP for it. Slicer's External_VTK.cmake passes fixed compiler
+# flags, and Slicer reads CMAKE_CXX_MP_FLAG for its own targets too, so the setting
+# goes in through VTK's project() include hook under a VTK-only variable name.
+option(
+  AksaratorApp_VTK_MSVC_MP
+  "Compile the files of each VTK project in parallel with MSVC /MP (Visual Studio generator)"
+  ON
+  )
+set(CMAKE_PROJECT_VTK_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/VTKMultiProcessorCompilation.cmake")
+mark_as_superbuild(
+  VARS
+    CMAKE_PROJECT_VTK_INCLUDE:FILEPATH
+    AksaratorApp_VTK_MSVC_MP:BOOL
+  PROJECTS VTK
+  )
+
 if(AksaratorApp_ENABLE_COMPILED_FIDUCIAL_DETECTOR)
   list(APPEND Slicer_ADDITIONAL_DEPENDENCIES python-nuitka)
 endif()
