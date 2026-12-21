@@ -58,12 +58,20 @@ set(AksaratorApp_NUMPY_VERSION "1.26.*" CACHE STRING "Pinned numpy version for A
 option(AksaratorApp_PIN_OPENCV "Pin opencv-python-headless for Aksarator superbuild" ON)
 set(AksaratorApp_OPENCV_VERSION "4.11.0.86" CACHE STRING "Pinned opencv-python-headless version for Aksarator")
 set(AksaratorApp_NUITKA_VERSION "4.0.1" CACHE STRING "Pinned Nuitka version for Aksarator superbuild")
+set(
+  AksaratorApp_AIMPOSITION_ARCHIVE ""
+  CACHE FILEPATH "Optional ZIP archive containing the Windows AimPosition312.pyd runtime"
+  )
+if(AksaratorApp_AIMPOSITION_ARCHIVE AND NOT EXISTS "${AksaratorApp_AIMPOSITION_ARCHIVE}")
+  message(FATAL_ERROR "AksaratorApp_AIMPOSITION_ARCHIVE does not exist: ${AksaratorApp_AIMPOSITION_ARCHIVE}")
+endif()
 option(
   AksaratorApp_ENABLE_COMPILED_FIDUCIAL_DETECTOR
   "Compile the intraop planner extension and aigcamera Python modules with Nuitka during the build"
   ON
   )
 mark_as_superbuild(AksaratorApp_NUITKA_VERSION:STRING)
+mark_as_superbuild(AksaratorApp_AIMPOSITION_ARCHIVE:FILEPATH)
 mark_as_superbuild(AksaratorApp_ENABLE_COMPILED_FIDUCIAL_DETECTOR:BOOL)
 
 # DCMTK's storescp refuses ports below 1024 unless it runs as root, whatever the
@@ -88,6 +96,28 @@ if(AksaratorApp_DCMTK_ALLOW_PRIVILEGED_PORTS)
   set(CMAKE_PROJECT_DCMTK_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/DCMTKDisablePortPermissionCheck.cmake")
 endif()
 mark_as_superbuild(VARS CMAKE_PROJECT_DCMTK_INCLUDE:FILEPATH PROJECTS DCMTK)
+
+# Set Slicer's cache defaults before SlicerBlockCXXRequiredFlags runs. Limit /MP
+# per project because MSBuild can already build several projects concurrently.
+if(MSVC AND CMAKE_GENERATOR MATCHES "^Visual Studio")
+  option(CMAKE_CXX_MP_FLAG "Compile Slicer source files in parallel with MSVC /MP" ON)
+  set(CMAKE_CXX_MP_NUM_PROCESSORS 4 CACHE STRING "Maximum compiler processes per Slicer project")
+endif()
+
+# VTK has its own cache and compiler flags. Set its /MP option independently
+# through VTK's project() include hook.
+option(
+  AksaratorApp_VTK_MSVC_MP
+  "Compile the files of each VTK project in parallel with MSVC /MP (Visual Studio generator)"
+  ON
+  )
+set(CMAKE_PROJECT_VTK_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/SuperBuild/VTKMultiProcessorCompilation.cmake")
+mark_as_superbuild(
+  VARS
+    CMAKE_PROJECT_VTK_INCLUDE:FILEPATH
+    AksaratorApp_VTK_MSVC_MP:BOOL
+  PROJECTS VTK
+  )
 
 if(AksaratorApp_ENABLE_COMPILED_FIDUCIAL_DETECTOR)
   list(APPEND Slicer_ADDITIONAL_DEPENDENCIES python-nuitka)
@@ -133,6 +163,19 @@ mark_as_superbuild(
     YASM_GIT_REVISION:STRING
   PROJECTS IGSIO
   )
+
+# IGSIO places its Windows runtime DLLs in the outer superbuild output directory.
+# Make that directory available when launching Slicer modules from the build tree.
+if(WIN32 AND AksaratorApp_ENABLE_SLICERIGT)
+  set(
+    AksaratorApp_IGSIO_LIBRARY_PATHS_LAUNCHER_BUILD
+    "${CMAKE_BINARY_DIR}/bin/<CMAKE_CFG_INTDIR>"
+    )
+  mark_as_superbuild(
+    VARS AksaratorApp_IGSIO_LIBRARY_PATHS_LAUNCHER_BUILD:STRING
+    LABELS "LIBRARY_PATHS_LAUNCHER_BUILD"
+    )
+endif()
 
 #  Enable listed remote modules from ITK
 set(Slicer_ITK_ADDITIONAL_MODULES
