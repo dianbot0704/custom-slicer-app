@@ -18,6 +18,7 @@ EXT_BUILD_TARGET = "CompileIntraopPlannerNuitkaModule"
 INTRAOP_PLAN_EXTENSION_REPOSITORY = "git@github.com:dianbot0704/intraop-plan-extension.git"
 INTRAOP_PLAN_EXTENSION_DIR = Path("Extensions/intraop-plan-extension")
 WINDOWS_MSBUILD_PROPS = Path("scripts/windows-msbuild-short-intermediate.props")
+SLICER_INNER_BUILD_DIR = "Slicer-build"
 
 
 def numpy_v1_version(value: str) -> str:
@@ -126,31 +127,56 @@ def append_build_options(command: list[str], args: argparse.Namespace) -> None:
         command.extend(["--parallel", str(args.parallel)])
 
 
-def build_environment(repo_root: Path, build_dir: Path) -> dict[str, str] | None:
-    if os.name != "nt":
-        return None
-
+def build_environment(repo_root: Path, build_dir: Path, parallel: int | None) -> dict[str, str]:
     env = os.environ.copy()
-    env["ForceImportBeforeCppTargets"] = str(repo_root / WINDOWS_MSBUILD_PROPS)
-    env["AksaratorAppMSBuildIntermediateRoot"] = str(build_dir / "msbuild-int")
+
+    # `cmake --build --parallel` reaches only the outer build. The SuperBuild runs each external project,
+    # including Slicer itself, through a nested `cmake --build` that reads this variable instead; without it,
+    # MSBuild builds the projects of the inner Slicer tree one at a time. An explicit value in the caller's
+    # environment wins, so nested builds can use a lower job count than the outer build.
+    if parallel and "CMAKE_BUILD_PARALLEL_LEVEL" not in env:
+        env["CMAKE_BUILD_PARALLEL_LEVEL"] = str(parallel)
+
+    if os.name == "nt":
+        env["ForceImportBeforeCppTargets"] = str(repo_root / WINDOWS_MSBUILD_PROPS)
+        env["AksaratorAppMSBuildIntermediateRoot"] = str(build_dir / "msbuild-int")
     return env
+
+
+def inner_build_dir(build_dir: Path) -> Path | None:
+    slicer_build_dir = build_dir / SLICER_INNER_BUILD_DIR
+    if not (slicer_build_dir / "CMakeCache.txt").is_file():
+        print(
+            f"error: inner Slicer build tree not found: {slicer_build_dir}\n"
+            "  Run a full SuperBuild first: build.py build",
+            file=sys.stderr,
+        )
+        return None
+    return slicer_build_dir
 
 
 def build(args: argparse.Namespace, repo_root: Path) -> int:
     build_dir = resolve_build_dir(repo_root, args.build_dir)
-    command = [args.cmake, "--build", str(build_dir)]
+    target_dir: Path | None = build_dir
+    if args.inner:
+        target_dir = inner_build_dir(build_dir)
+        if target_dir is None:
+            return 2
+    command = [args.cmake, "--build", str(target_dir)]
     if args.target:
         command.extend(["--target", args.target])
     append_build_options(command, args)
-    return run(command, cwd=repo_root, env=build_environment(repo_root, build_dir))
+    return run(command, cwd=repo_root, env=build_environment(repo_root, build_dir, args.parallel))
 
 
 def ext_build(args: argparse.Namespace, repo_root: Path) -> int:
     build_dir = resolve_build_dir(repo_root, args.build_dir)
-    slicer_build_dir = build_dir / "Slicer-build"
+    slicer_build_dir = inner_build_dir(build_dir)
+    if slicer_build_dir is None:
+        return 2
     command = [args.cmake, "--build", str(slicer_build_dir), "--target", EXT_BUILD_TARGET]
     append_build_options(command, args)
-    return run(command, cwd=repo_root, env=build_environment(repo_root, build_dir))
+    return run(command, cwd=repo_root, env=build_environment(repo_root, build_dir, args.parallel))
 
 
 def git_capture(git: str, git_args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -293,6 +319,11 @@ def make_parser() -> argparse.ArgumentParser:
     build_parser.add_argument("--config", help="configuration for multi-config generators, e.g. Debug")
     build_parser.add_argument("--parallel", type=positive_int, help="number of parallel build jobs")
     build_parser.add_argument("--target", help="optional CMake build target, e.g. PACKAGE")
+    build_parser.add_argument(
+        "--inner",
+        action="store_true",
+        help=f"build the inner {SLICER_INNER_BUILD_DIR} tree directly, skipping the SuperBuild dependency steps",
+    )
     build_parser.set_defaults(func=build)
 
     ext_build_parser = subparsers.add_parser("ext-build", help="build the compiled intraop planner extension target")

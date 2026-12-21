@@ -97,11 +97,15 @@ if(AksaratorApp_DCMTK_ALLOW_PRIVILEGED_PORTS)
 endif()
 mark_as_superbuild(VARS CMAKE_PROJECT_DCMTK_INCLUDE:FILEPATH PROJECTS DCMTK)
 
-# With the Visual Studio generator, MSBuild builds projects in parallel but compiles
-# the files of each project one at a time unless /MP is set. VTK has hundreds of
-# projects, so enable /MP for it. Slicer's External_VTK.cmake passes fixed compiler
-# flags, and Slicer reads CMAKE_CXX_MP_FLAG for its own targets too, so the setting
-# goes in through VTK's project() include hook under a VTK-only variable name.
+# Set Slicer's cache defaults before SlicerBlockCXXRequiredFlags runs. Limit /MP
+# per project because MSBuild can already build several projects concurrently.
+if(MSVC AND CMAKE_GENERATOR MATCHES "^Visual Studio")
+  option(CMAKE_CXX_MP_FLAG "Compile Slicer source files in parallel with MSVC /MP" ON)
+  set(CMAKE_CXX_MP_NUM_PROCESSORS 4 CACHE STRING "Maximum compiler processes per Slicer project")
+endif()
+
+# VTK has its own cache and compiler flags. Set its /MP option independently
+# through VTK's project() include hook.
 option(
   AksaratorApp_VTK_MSVC_MP
   "Compile the files of each VTK project in parallel with MSVC /MP (Visual Studio generator)"

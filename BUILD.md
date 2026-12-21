@@ -297,14 +297,37 @@ uv run build.py --build-dir C:\b\AksaratorApp build `
   --parallel 8
 ```
 
+The SuperBuild builds each external project, and Slicer itself, with a nested `cmake --build` command. `--parallel`
+reaches only the outer build, so `build.py` also sets `CMAKE_BUILD_PARALLEL_LEVEL` to the same value. Nested builds read
+that variable, and the Visual Studio generator turns it into MSBuild `/m`. Without it, the inner Slicer build compiles
+its projects one at a time and uses a single CPU core for its longest step. If the variable is already set in your
+environment, `build.py` keeps your value. Use this to give nested builds a lower job count than the outer build:
+
+```powershell
+$env:CMAKE_BUILD_PARALLEL_LEVEL = "4"
+```
+
 MSBuild builds projects in parallel but compiles the files of each project one at a time. Because VTK has hundreds of
 projects, the SuperBuild also compiles each VTK project's files in parallel with MSVC `/MP`
 (`AksaratorApp_VTK_MSVC_MP`, `ON` by default). While VTK builds, `--parallel` projects can each run up to one compiler
 per logical CPU, so lower `--parallel` if the machine runs short of memory or slows down from swapping. To turn off
 `/MP` for VTK, reconfigure with `-DAksaratorApp_VTK_MSVC_MP=OFF` and rebuild.
 
-Reduce the job count if the machine runs short of memory. Use `build.py` rather than invoking the outer
-`cmake --build` command directly because the helper supplies the MSBuild path-length workaround to nested builds.
+New Visual Studio builds use `/MP4` for Slicer's own targets in `Slicer-build`. This allows up to four compiler
+processes **per project**, independently of the MSBuild project count and VTK's `/MP` setting.
+
+Existing build trees keep their cached settings. To switch one to `/MP4`, reconfigure the SuperBuild and run the
+outer build once so it passes the new flags to Slicer. Do not use `--inner` for this first build. MSBuild may
+reuse existing object files, so use a clean build to benchmark the change.
+
+```powershell
+cmake -S . -B C:\b\AksaratorApp -DCMAKE_CXX_MP_FLAG=ON -DCMAKE_CXX_MP_NUM_PROCESSORS=4
+uv run build.py --build-dir C:\b\AksaratorApp build --config Release --parallel 8
+```
+
+To reduce memory use, lower `CMAKE_CXX_MP_NUM_PROCESSORS` or disable Slicer's `/MP` with `-DCMAKE_CXX_MP_FLAG=OFF`.
+Use `build.py` rather than invoking `cmake --build` directly so nested builds receive both the MSBuild path-length
+workaround and the parallel job count.
 
 Launch the application with:
 
@@ -313,6 +336,21 @@ C:\b\AksaratorApp\Slicer-build\AksaratorApp.exe
 ```
 
 Use the launcher rather than the `-real` executable because it configures the required runtime environment.
+
+### Measure the full SuperBuild duration
+
+After configuring, use PowerShell's `Measure-Command` instead of running the build command above:
+
+```powershell
+Measure-Command {
+  uv run build.py --build-dir C:\b\AksaratorApp build --config Release --parallel 8 2>&1 |
+    Tee-Object -FilePath C:\b\AksaratorApp\full-build.log | Out-Host
+}
+```
+
+PowerShell shows build progress, saves output and errors to `C:\b\AksaratorApp\full-build.log`, and prints the
+elapsed time when the build finishes. Each run overwrites the log. The full SuperBuild reuses existing build outputs;
+it does not perform a clean build.
 
 ## Rebuild individual components
 
@@ -323,6 +361,28 @@ and add `--config Release`. For example:
 uv run build.py --build-dir C:\b\AksaratorApp build --config Release --target python-aigcamera
 uv run build.py --build-dir C:\b\AksaratorApp ext-build --config Release
 ```
+
+### Rebuild only the application
+
+A SuperBuild `build` reruns the update, patch, and configure steps of every external project before it builds Slicer.
+When a dependency's configure step regenerates a header, such as ITK's `vxl_config.h`, that dependency and the Slicer
+libraries that include it are recompiled, even if nothing changed in this repository. After the first full build,
+use `--inner` while you change only the application, its modules, or the extension. It builds the inner `Slicer-build`
+tree directly and skips the external projects:
+
+```bash
+uv run build.py build --inner --parallel <jobs>
+```
+
+On Windows:
+
+```powershell
+uv run build.py --build-dir C:\b\AksaratorApp build --inner --config Release --parallel 8
+```
+
+Pass the SuperBuild directory, not `Slicer-build`, as `--build-dir`. The helper then keeps the MSBuild intermediate
+directory in the same place as for full builds. Run a full SuperBuild after you pull changes to `CMakeLists.txt`,
+`SuperBuild/`, or the pinned dependency revisions.
 
 Rebuild only the embedded `aigcamera` package:
 
@@ -460,7 +520,8 @@ Add the appropriate configuration option when using a multi-config generator.
 Install NSIS and build the package target from the inner Slicer build directory:
 
 ```powershell
-uv run build.py --build-dir C:\b\AksaratorApp\Slicer-build build `
+uv run build.py --build-dir C:\b\AksaratorApp build `
+  --inner `
   --config Release `
   --target PACKAGE
 ```
