@@ -3,6 +3,53 @@
 AksaratorApp is a custom 3D Slicer application. This guide covers Linux and native 64-bit Windows builds. Do not build
 the Windows application through WSL.
 
+## Linux quick start
+
+Start in the repository root with the [prerequisites](#prerequisites) installed. CMake should find Qt automatically.
+You also need access to the [intraoperative planner repository](#fetch-the-intraoperative-planner-extension).
+
+Choose **one** command to clone the extension's `develop` branch:
+
+**SSH** (default):
+
+```bash
+uv run build.py ext-clone --protocol ssh --branch develop
+```
+
+**HTTPS**:
+
+```bash
+uv run build.py ext-clone --protocol https --branch develop
+```
+
+Then build and launch AksaratorApp in Release mode:
+
+```bash
+uv run build.py configure --build-type Release
+uv run build.py build --parallel 8
+./build/Slicer-build/AksaratorApp
+```
+
+The first build can take several hours and use tens of gigabytes of disk space. We recommend eight parallel jobs.
+Reduce `--parallel` if memory is limited. If CMake cannot find Qt, see [Build on Linux](#build-on-linux).
+
+### Subsequent builds
+
+After the first full build, use `--inner` when only the application, its modules, or the extension have changed:
+
+```bash
+uv run build.py build --inner --parallel 8
+./build/Slicer-build/AksaratorApp
+```
+
+For [Python and UI development](#fast-python-module-development-loop), start the development launcher:
+
+```bash
+./scripts/run-aksarator-dev.sh
+```
+
+## Background
+
 The initial source files were created using
 [KitwareMedical/SlicerCustomAppTemplate](https://github.com/KitwareMedical/SlicerCustomAppTemplate). The
 [3D Slicer Developer Guide](https://slicer.readthedocs.io/en/latest/developer_guide/index.html) provides additional
@@ -32,8 +79,8 @@ A complete Slicer SuperBuild can take several hours and consume tens of gigabyte
 
 ### Linux
 
-Install the required compiler and Qt development packages. Ensure the Qt CMake package can be found through
-`CMAKE_PREFIX_PATH` or `Qt5_DIR`, for example `/path/to/Qt5/lib/cmake/Qt5`.
+Install the required compiler and Qt development packages. If CMake cannot find Qt automatically, specify the Qt
+installation directory as shown in [Build on Linux](#build-on-linux).
 
 ### Windows
 
@@ -194,13 +241,13 @@ or prepare it before the first configure:
 uv run build.py ext-clone
 ```
 
-The helper uses this SSH URL:
+For a new clone, choose the protocol that matches your GitHub authentication setup:
 
-```text
-git@github.com:dianbot0704/intraop-plan-extension.git
-```
+- `--protocol ssh` (default) uses `git@github.com:dianbot0704/intraop-plan-extension.git` with your SSH key.
+- `--protocol https` uses `https://github.com/dianbot0704/intraop-plan-extension.git` with your Git credentials.
 
-Configure a GitHub SSH key with access to that repository. To use a specific branch:
+Without `--branch`, a new clone uses the remote's default branch. An existing clone keeps its current branch and
+uses its configured `origin` URL for either protocol. To fetch and check out a specific branch:
 
 ```bash
 uv run build.py ext-clone --branch <branch-name>
@@ -210,14 +257,15 @@ Run these commands from the repository root; they work unchanged in PowerShell.
 
 ## Build on Linux
 
-Configure and build a Release tree:
+Follow the [Linux quick start](#linux-quick-start) for a standard installation. If CMake cannot find Qt automatically,
+use `--cmake-prefix-path` to specify the Qt installation directory:
 
 ```bash
 uv run build.py configure \
   --cmake-prefix-path /path/to/Qt5 \
   --build-type Release
 
-uv run build.py build --parallel <jobs>
+uv run build.py build --parallel 8
 ```
 
 Run the application through its launcher:
@@ -371,7 +419,7 @@ use `--inner` while you change only the application, its modules, or the extensi
 tree directly and skips the external projects:
 
 ```bash
-uv run build.py build --inner --parallel <jobs>
+uv run build.py build --inner --parallel 8
 ```
 
 On Windows:
@@ -542,9 +590,10 @@ Run `Import-VsDevEnv` in the current PowerShell session. If the function cannot 
 Installer to confirm that **Build Tools 2022** has the **Desktop development with C++** workload and recommended
 components installed.
 
-### The extension clone reports an SSH or access error
+### The extension clone reports an authentication or access error
 
-Test GitHub SSH access and confirm that the key's account can access `dianbot0704/intraop-plan-extension`.
+Confirm that your GitHub account can access `dianbot0704/intraop-plan-extension`. For SSH, check the key registered
+with GitHub. For HTTPS, check the GitHub credentials stored by your Git credential helper.
 
 ### Configuration uses the wrong generator or architecture
 

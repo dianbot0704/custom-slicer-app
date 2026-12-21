@@ -15,7 +15,10 @@ DEFAULT_BUILD_DIR = "build"
 DEFAULT_BUILD_TYPE = "Debug"
 DEFAULT_NUMPY_VERSION = "1.26.4"
 EXT_BUILD_TARGET = "CompileIntraopPlannerNuitkaModule"
-INTRAOP_PLAN_EXTENSION_REPOSITORY = "git@github.com:dianbot0704/intraop-plan-extension.git"
+INTRAOP_PLAN_EXTENSION_URLS = {
+    "ssh": "git@github.com:dianbot0704/intraop-plan-extension.git",
+    "https": "https://github.com/dianbot0704/intraop-plan-extension.git",
+}
 INTRAOP_PLAN_EXTENSION_DIR = Path("Extensions/intraop-plan-extension")
 WINDOWS_MSBUILD_PROPS = Path("scripts/windows-msbuild-short-intermediate.props")
 SLICER_INNER_BUILD_DIR = "Slicer-build"
@@ -246,12 +249,11 @@ def ext_clone(args: argparse.Namespace, repo_root: Path) -> int:
             return 2
 
         origin_url = get_origin_url(git, extension_dir)
-        if origin_url != INTRAOP_PLAN_EXTENSION_REPOSITORY:
+        if origin_url not in INTRAOP_PLAN_EXTENSION_URLS.values():
             print(
-                "error: extension repository has unexpected origin URL:\n"
+                "error: extension repository has a missing or unexpected origin URL:\n"
                 f"  path: {extension_dir}\n"
-                f"  expected: {INTRAOP_PLAN_EXTENSION_REPOSITORY}\n"
-                f"  actual: {origin_url or '<missing>'}",
+                f"  expected: {' or '.join(INTRAOP_PLAN_EXTENSION_URLS.values())}",
                 file=sys.stderr,
             )
             return 2
@@ -264,7 +266,7 @@ def ext_clone(args: argparse.Namespace, repo_root: Path) -> int:
     command = [git, "clone"]
     if args.branch:
         command.extend(["--branch", args.branch])
-    command.extend([INTRAOP_PLAN_EXTENSION_REPOSITORY, str(extension_dir)])
+    command.extend([INTRAOP_PLAN_EXTENSION_URLS[args.protocol], str(extension_dir)])
     return run(command, cwd=repo_root)
 
 
@@ -332,6 +334,12 @@ def make_parser() -> argparse.ArgumentParser:
     ext_build_parser.set_defaults(func=ext_build)
 
     ext_clone_parser = subparsers.add_parser("ext-clone", help="clone or prepare the intraop planner extension")
+    ext_clone_parser.add_argument(
+        "--protocol",
+        choices=INTRAOP_PLAN_EXTENSION_URLS,
+        default="ssh",
+        help="protocol for new clones (default: ssh); existing clones keep their origin URL",
+    )
     ext_clone_parser.add_argument("--branch", help="optional branch to clone or checkout")
     ext_clone_parser.add_argument("--git", default="git", help="Git executable to run (default: git)")
     ext_clone_parser.set_defaults(func=ext_clone)
